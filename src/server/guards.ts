@@ -1,4 +1,6 @@
+import { timingSafeEqual } from "crypto";
 import { redirect } from "next/navigation";
+import { serverEnv } from "@/shared/server/env";
 import type { Session } from "next-auth";
 import { isStaffRole } from "@/modules/identity/domain/roles";
 import { auth } from "./auth";
@@ -27,4 +29,16 @@ export async function getOptionalUser() {
 export async function getApiSession(): Promise<Session | null> {
   const session = await auth();
   return session?.user?.id ? session : null;
+}
+
+/**
+ * Scheduled-job guard: `"disabled"` when CRON_SECRET is unset, otherwise
+ * whether the request carries `Authorization: Bearer <CRON_SECRET>`.
+ */
+export function checkCronRequest(req: Request): "ok" | "unauthorized" | "disabled" {
+  const secret = serverEnv.cronSecret();
+  if (!secret) return "disabled";
+  const given = Buffer.from(req.headers.get("authorization") ?? "");
+  const expected = Buffer.from(`Bearer ${secret}`);
+  return given.length === expected.length && timingSafeEqual(given, expected) ? "ok" : "unauthorized";
 }

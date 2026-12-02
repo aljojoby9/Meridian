@@ -1,6 +1,7 @@
 import type { Clock } from "@/shared/kernel/ports";
 import { seatLabel } from "@/shared/lib/format";
-import { CHECKOUT_SESSION_MINUTES, earliestHoldExpiry, totalPrice } from "../domain/booking";
+import { formatShowtime } from "@/shared/lib/time";
+import { CHECKOUT_SESSION_MINUTES, earliestHoldExpiry, paymentWindowEnd, totalPrice } from "../domain/booking";
 import { NoActiveHoldError, PaymentsNotConfiguredError, ShowNotFoundError } from "../domain/errors";
 import type { ConfirmPaidBooking } from "./confirm-paid-booking";
 import type { ActiveHoldReader, BookingRepository, CheckoutConfig, CheckoutShow, PaymentGateway, ShowLookup } from "./ports";
@@ -56,7 +57,9 @@ export class StartCheckout {
       throw new PaymentsNotConfiguredError(payment.missing);
     }
 
-    const booking = await this.createPendingBooking(input);
+    // Paying through the provider: hold the seats for as long as the payment
+    // page stays open, so a slow payer is never charged for lapsed seats.
+    const booking = await this.createPendingBooking(input, useDemo ? null : paymentWindowEnd(this.clock.now()));
 
     // Not every payment credential is real -> demo mode. Production only gets
     // here with placeholders when ALLOW_DEMO_CHECKOUT is set explicitly.
@@ -76,9 +79,14 @@ export class StartCheckout {
     }
   }
 
-  private async createPendingBooking({ showId, userId, holdToken }: StartCheckoutInput): Promise<PendingBooking> {
-    const held = await this.holds.findActiveHold(showId, userId, holdToken);
+  private async createPendingBooking({ showId, userId, holdToken }: StartCheckoutInput, holdUntil: Date | null): Promise<PendingBooking> {
+    let held = await this.holds.findActiveHold(showId, userId, holdToken);
     if (!held.length) throw new NoActiveHoldError();
+
+    if (holdUntil) {
+      await this.holds.extendHold(showId, userId, holdToken, holdUntil);
+      held = held.map((s) => ({ ...s, holdExpiresAt: s.holdExpiresAt && s.holdExpiresAt > holdUntil ? s.holdExpiresAt : holdUntil }));
+    }
 
     const show = await this.shows.findForCheckout(showId);
     if (!show) throw new ShowNotFoundError();
@@ -105,7 +113,7 @@ export class StartCheckout {
       customerEmail: input.email ?? undefined,
       lineItems: booking.seats.map((seat) => ({
         name: `${show.movieTitle} — Seat ${seat.seatLabel}`,
-        description: `${show.cinemaName}, ${show.hallName}, ${new Date(show.startsAt).toLocaleString()}`,
+        description: `${show.cinemaName}, ${show.hallName}, ${formatShowtime(show.startsAt, show.timeZone)}`,
         unitAmount: seat.price,
         currency: show.currency,
       })),

@@ -92,9 +92,9 @@ async function seedShowInventory(showId: string, hallId: string, basePrice: numb
 }
 
 async function main() {
-  const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@meridian.local";
+  const adminEmail = (process.env.SEED_ADMIN_EMAIL ?? "admin@meridian.local").trim().toLowerCase();
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "Admin123!ChangeMe";
-  const userEmail = process.env.SEED_USER_EMAIL ?? "user@meridian.local";
+  const userEmail = (process.env.SEED_USER_EMAIL ?? "user@meridian.local").trim().toLowerCase();
   const userPassword = process.env.SEED_USER_PASSWORD ?? "User123!ChangeMe";
 
   const [adminHash, userHash] = await Promise.all([

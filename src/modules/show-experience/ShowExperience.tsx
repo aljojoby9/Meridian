@@ -30,6 +30,7 @@ export default function ShowExperience({
   movieTitle,
   hallName,
   cinemaName,
+  timeZone,
   startsAt,
   format,
   basePrice,
@@ -43,6 +44,8 @@ export default function ShowExperience({
   movieTitle: string;
   hallName: string;
   cinemaName: string;
+  /** The cinema's IANA zone; showtimes are displayed in it. */
+  timeZone: string;
   startsAt: string;
   format: string;
   basePrice: number;
@@ -112,6 +115,7 @@ export default function ShowExperience({
         cinemaName={cinemaName}
         movieTitle={movieTitle}
         startsAt={startsAt}
+        timeZone={timeZone}
         format={format}
         hallName={hallName}
         basePrice={basePrice}

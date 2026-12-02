@@ -22,6 +22,7 @@ export default async function ShowPage({ params }: { params: Promise<{ showId: s
         movieTitle={show.movie.title}
         hallName={show.hall.name}
         cinemaName={show.hall.cinema.name}
+        timeZone={show.hall.cinema.timezone}
         startsAt={show.startsAt.toISOString()}
         format={show.format}
         basePrice={show.basePrice}

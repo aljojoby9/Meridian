@@ -63,18 +63,20 @@ src/
 ├─ app/                               Driving adapters: pages, route handlers, server actions
 │  ├─ api/…/route.ts                  parse → authorize → container().<module>.<useCase>.execute() → respond
 │  └─ admin/shows/actions.ts          "Create show" server action (FormData → CreateShow)
-├─ middleware.ts                      Auth.js gate for /admin and /bookings
+├─ middleware.ts                      Auth.js gate for /admin and /bookings (Edge, uses auth.config.ts)
 │
 ├─ server/                            Composition root
 │  ├─ container.ts                    builds adapters, injects them into use cases (lazy singleton)
-│  ├─ auth.ts                         Auth.js wiring; identity is wired here to keep the Edge bundle small
-│  └─ guards.ts                       requireUser · requireAdmin · getApiSession
+│  ├─ auth.config.ts                  Edge-safe Auth.js settings (JWT, callbacks, middleware gate)
+│  ├─ auth.ts                         Auth.js wiring for Node: credentials provider → AuthenticateUser
+│  └─ guards.ts                       requireUser · requireAdmin · getApiSession · checkCronRequest
 │
 ├─ modules/
 │  ├─ seating/                        Seat inventory and holds
 │  │  ├─ domain/                      hold-policy.ts (selection, expiry, claimability) · errors.ts · types.ts
 │  │  ├─ application/                 ports.ts (SeatHoldRepository, ShowInventoryReader, HoldTokenGenerator)
-│  │  │                               use-cases.ts (HoldSeats, ReleaseHold, GetShowInventory, GetActiveHold)
+│  │  │                               use-cases.ts (HoldSeats, ReleaseHold, ExtendHold, ExpireStaleHolds,
+│  │                               GetShowInventory, GetActiveHold)
 │  │  ├─ infrastructure/              prisma-seat-hold.repository.ts (row locks) · prisma-show-inventory.reader.ts
 │  │  │                               crypto-hold-token.generator.ts
 │  │  ├─ client/ · ui/                fetch wrappers · SeatMap, SeatButton, SeatLegend
@@ -84,19 +86,22 @@ src/
 │  │  │                               payment-event.ts · errors.ts
 │  │  ├─ application/                 ports.ts (BookingRepository, BookingUnitOfWork, PaymentGateway, …)
 │  │  │                               start-checkout.ts · confirm-paid-booking.ts · handle-payment-event.ts
+│  │                               expire-abandoned-bookings.ts
 │  │  │                               read-models.ts · checkout-failure.ts
 │  │  ├─ infrastructure/              prisma-booking.repository.ts (+ unit of work) · prisma-booking.queries.ts
 │  │  │                               stripe/ (gateway, webhook verifier) · qrcode-ticket-renderer.ts
 │  │  └─ client/ · ui/ · schemas.ts
 │  ├─ catalog/                        domain/ (show formats, ShowSummary) · application/read-models.ts · infrastructure/
 │  ├─ admin/                          domain/scheduling.ts · application/ (CreateShow, AdminQueries) · infrastructure/
-│  ├─ identity/                       domain/roles.ts · application/authenticate-user.ts · infrastructure/ (Prisma, bcrypt)
+│  ├─ identity/                       domain/ (roles, email) · application/ (AuthenticateUser, RegisterUser)
+│  │                                  infrastructure/ (Prisma, bcrypt)
 │  ├─ seat-preview/                   domain/ (metrics, Aperture, camera math) · ui/ (Three.js hall, canvas)
 │  └─ show-experience/                The show page: ShowExperience + hooks/ + ui/ (browser only)
 │
 └─ shared/
    ├─ kernel/ports.ts                 Clock, IdGenerator: ports any module may use
-   ├─ lib/                            cn, formatMoney/seatLabel, clamp
+   ├─ lib/                            cn, formatMoney/seatLabel, clamp, time (cinema-timezone format/parse),
+   │                                  safe-redirect
    ├─ server/                         db.ts (Prisma client) · env.ts · http.ts · rate-limit.ts · system.ts (clock, ids)
    ├─ design/                         show-visuals.ts (palette, chrome layout) · use-show-chrome.ts
    └─ ui/                             button, Sheet
@@ -154,7 +159,7 @@ Route: `getApiSession` (401) → rate limit (429) → `holdSeatsSchema` (400) �
 1. Reads the active hold through `ActiveHoldReader`. Empty → `NoActiveHoldError`, which maps to 409 "Your seat hold expired…".
 2. Loads the show (`ShowLookup`), totals the price, and takes the earliest hold expiry (domain).
 3. Creates a `PENDING_PAYMENT` booking (`BookingRepository`).
-4. If `PaymentGateway.isConfigured()` is false, confirms locally (demo mode). Otherwise it opens a payment session with one line item per seat and `bookingId/showId/userId/holdToken` metadata, then attaches the session id. Outside production, a gateway failure falls back to demo mode.
+4. If the payment credentials are placeholders, confirms locally (demo mode). Otherwise it first extends the hold through `ActiveHoldReader.extendHold` to `paymentWindowEnd` (session lifetime + 5 minutes of grace), so the seats cannot lapse while the customer pays. Then it opens a payment session with one line item per seat and `bookingId/showId/userId/holdToken` metadata, and attaches the session id. Outside production, a gateway failure falls back to demo mode.
 
 ### Payment confirmation — `POST /api/webhooks/stripe`
 `PaymentWebhookVerifier` (Stripe adapter) checks the signature and normalises the event into a domain `PaymentEvent`. `HandlePaymentEvent` confirms paid, completed checkouts through `ConfirmPaidBooking`, which runs inside `BookingUnitOfWork.run` (one DB transaction):
@@ -163,8 +168,14 @@ Route: `getApiSession` (401) → rate limit (429) → `holdSeatsSchema` (400) �
 - Any seat no longer `HELD`/`BOOKED`: throw `SeatsNoLongerHeldError`.
 - Otherwise: seats become `BOOKED`, the booking becomes `CONFIRMED`, the payment is upserted, and one QR ticket is issued per seat (unless tickets already exist).
 
-### Sign-in
-Auth.js credentials provider → `AuthenticateUser` (Zod-validated input, `UserRepository`, `PasswordHasher`). Any failure returns `null`.
+### Sign-in and sign-up
+Auth.js credentials provider → `AuthenticateUser` (Zod-validated input, `UserRepository`, `PasswordHasher`). Any failure returns `null`. The `/signup` server action calls `RegisterUser` (field errors, lower-cased email, `EMAIL_TAKEN` also when a concurrent sign-up wins the unique index), then signs the new account in.
+
+### Scheduled sweep — `/api/cron/expire-reservations`
+`checkCronRequest` (CRON_SECRET bearer, 503 when unset) → seating `ExpireStaleHolds` (all shows) → booking `ExpireAbandonedBookings` (`PENDING_PAYMENT` past `expiresAt` → `EXPIRED`, unsold seats detached).
+
+### Scheduling a show
+`CreateShow` reads the hall and its cinema timezone (`ShowScheduler.findHall`), parses the datetime-local value in that zone, rejects past times, and checks the hall's nearby shows for overlap with `findClash` (runtime + `CLEANING_BUFFER_MINUTES`). It returns `{ ok: false, error }` with a message the admin form shows.
 
 ### Show page (browser)
 `ShowExperience` only composes. State lives in hooks: `useSeatInventory` and `useSeatPolling` (inventory and the 4 s poll), `useSeatBooking` (select → hold with 409 retry → checkout, release, expiry), `useSpatialPreview` (VR toggle), and `useToast`.
@@ -180,7 +191,7 @@ Auth.js credentials provider → `AuthenticateUser` (Zod-validated input, `UserR
 
 ## 6) Configuration
 
-`shared/server/env.ts` is the only reader of app settings: `SEAT_HOLD_MINUTES`, `NEXT_PUBLIC_APP_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `NODE_ENV`. The container passes them into use cases and adapters as functions, so tests set them directly. Auth.js reads `AUTH_SECRET`/`AUTH_URL`, and Prisma reads `DATABASE_URL`.
+`shared/server/env.ts` is the only reader of app settings: `SEAT_HOLD_MINUTES`, `NEXT_PUBLIC_APP_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CRON_SECRET`, and `NODE_ENV`. The container passes them into use cases and adapters as functions, so tests set them directly. Auth.js reads `AUTH_SECRET`/`AUTH_URL`, and Prisma reads `DATABASE_URL`.
 
 ## 7) Adding a feature
 
@@ -204,4 +215,5 @@ Auth.js credentials provider → `AuthenticateUser` (Zod-validated input, `UserR
 - **The hold transaction lives in the adapter.** Row locking is a database capability, so `claim` owns the transaction, but the claimability rule it applies comes from the domain.
 - **Realtime:** 4 s polling. A push transport would replace `useSeatPolling` only.
 - **Rate limiting:** in-memory and per process. Swap `shared/server/rate-limit.ts` for Redis before scaling out.
-- **Hold expiry:** lazy, on reads and holds. A scheduled job calling `SeatHoldRepository.expireStaleHolds()` would release seats sooner.
+- **Hold expiry:** lazy on reads and holds, plus the scheduled sweep when `CRON_SECRET` is set and something calls the endpoint.
+- **Times:** stored in UTC; displayed and entered in the cinema's IANA zone (`Cinema.timezone`) with `Intl`, so server and browser render the same text.

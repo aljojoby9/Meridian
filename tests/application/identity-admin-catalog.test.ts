@@ -33,36 +33,65 @@ describe("AuthenticateUser", () => {
 });
 
 describe("CreateShow", () => {
-  function fakeScheduler() {
+  const NOW = new Date("2026-01-20T12:00:00Z");
+  const clock = { now: () => NOW };
+
+  function fakeScheduler(existing: Array<{ startsAt: Date; durationMin: number; movieTitle: string }> = []) {
     const created: Array<{ show: unknown; inventory: unknown }> = [];
     const scheduler: ShowScheduler = {
+      findHall: async (id) => (id === "h1" ? { name: "Hall A", timeZone: "America/Los_Angeles" } : null),
+      findMovie: async (id) => (id === "m1" ? { durationMin: 120 } : null),
+      showsInHall: async () => existing,
       activeSeats: async () => [
         { id: "seat-a", priceModifier: 0 },
         { id: "seat-b", priceModifier: 350 },
       ],
-      createShow: async (show, inventory) => void created.push({ show, inventory }),
+      createShow: async (show, inventory) => (created.push({ show, inventory }), { id: "show-new" }),
     };
     return { scheduler, created };
   }
-  const valid = { movieId: "m1", hallId: "h1", startsAt: new Date("2026-02-01T19:00:00Z"), format: "IMAX" as const, basePrice: 1500 };
+  // 7 PM in Los Angeles on Feb 1 is 03:00 UTC on Feb 2.
+  const valid = { movieId: "m1", hallId: "h1", startsAtLocal: "2026-02-01T19:00", format: "IMAX" as const, basePrice: 1500 };
 
-  it("prices each active seat as base price plus its modifier", async () => {
+  it("reads the start time in the hall's timezone and prices each active seat", async () => {
     const { scheduler, created } = fakeScheduler();
-    expect(await new CreateShow(scheduler).execute(valid)).toBe(true);
+    expect(await new CreateShow(scheduler, clock).execute(valid)).toEqual({ ok: true, showId: "show-new", startsAt: new Date("2026-02-02T03:00:00Z") });
+    expect(created[0]!.show).toEqual({ movieId: "m1", hallId: "h1", startsAt: new Date("2026-02-02T03:00:00Z"), format: "IMAX", basePrice: 1500 });
     expect(created[0]!.inventory).toEqual([
       { seatId: "seat-a", price: 1500 },
       { seatId: "seat-b", price: 1850 },
     ]);
   });
 
-  it("ignores incomplete requests without writing", async () => {
+  it("explains incomplete or invalid requests without writing", async () => {
     const { scheduler, created } = fakeScheduler();
-    const useCase = new CreateShow(scheduler);
-    expect(await useCase.execute({ ...valid, movieId: "" })).toBe(false);
-    expect(await useCase.execute({ ...valid, hallId: "" })).toBe(false);
-    expect(await useCase.execute({ ...valid, startsAt: new Date("nope") })).toBe(false);
-    expect(await useCase.execute({ ...valid, basePrice: 0 })).toBe(false);
+    const useCase = new CreateShow(scheduler, clock);
+    const error = async (overrides: Partial<typeof valid>) => {
+      const result = await useCase.execute({ ...valid, ...overrides });
+      return result.ok ? null : result.error;
+    };
+    expect(await error({ movieId: "" })).toBe("Choose a movie.");
+    expect(await error({ hallId: "" })).toBe("Choose a hall.");
+    expect(await error({ startsAtLocal: "" })).toBe("Enter a start time.");
+    expect(await error({ basePrice: 0 })).toBe("Enter a base price above zero.");
+    expect(await error({ basePrice: 180_000 })).toMatch(/too high/);
+    expect(await error({ hallId: "gone" })).toBe("That hall no longer exists.");
+    expect(await error({ startsAtLocal: "2026-02-30T19:00" })).toBe("Enter a valid start time.");
+    expect(await error({ startsAtLocal: "2026-01-19T19:00" })).toBe("Choose a start time in the future.");
+    expect(await error({ movieId: "gone" })).toBe("That movie no longer exists.");
     expect(created).toEqual([]);
+  });
+
+  it("refuses to double-book a hall, counting runtime plus cleaning time", async () => {
+    // Existing 5 PM show (local), 120 min + 15 min cleaning: busy until 7:15 PM.
+    const earlier = { startsAt: new Date("2026-02-02T01:00:00Z"), durationMin: 120, movieTitle: "Matinee" };
+    const { scheduler, created } = fakeScheduler([earlier]);
+    const result = await new CreateShow(scheduler, clock).execute(valid);
+    expect(result).toEqual({ ok: false, error: "Hall A is busy: Matinee runs Sun, Feb 1, 5:00 PM PST until 7:15 PM, including cleaning." });
+    expect(created).toEqual([]);
+
+    const later = fakeScheduler([earlier]);
+    expect((await new CreateShow(later.scheduler, clock).execute({ ...valid, startsAtLocal: "2026-02-01T19:15" })).ok).toBe(true);
   });
 
   it("reports occupancy as a whole percentage", () => {

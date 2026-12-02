@@ -49,13 +49,15 @@ export class PrismaAdminQueries implements AdminQueries {
         startsAt: s.startsAt,
         format: s.format,
         basePrice: s.basePrice,
+        currency: s.currency,
         movieTitle: s.movie.title,
         cinemaName: s.hall.cinema.name,
         hallName: s.hall.name,
+        timeZone: s.hall.cinema.timezone,
         bookingCount: s._count.bookings,
       })),
       movies: movies.map((m) => ({ id: m.id, title: m.title })),
-      halls: halls.map((h) => ({ id: h.id, name: h.name, cinemaName: h.cinema.name })),
+      halls: halls.map((h) => ({ id: h.id, name: h.name, cinemaName: h.cinema.name, timeZone: h.cinema.timezone })),
     };
   }
 
@@ -64,7 +66,16 @@ export class PrismaAdminQueries implements AdminQueries {
       this.db.booking.findMany({ include: { user: true, show: { include: { movie: true, hall: { include: { cinema: true } } } }, tickets: true }, orderBy: { createdAt: "desc" }, take: 100 }),
       this.db.show.findMany({
         where: { startsAt: { gte: new Date(Date.now() - DAY_MS) } },
-        include: { movie: true, hall: true, _count: { select: { showSeats: true } }, showSeats: { where: { status: { in: ["BOOKED", "HELD"] } }, select: { status: true } } },
+        include: {
+          movie: true,
+          hall: { include: { cinema: true } },
+          _count: { select: { showSeats: true } },
+          // Lapsed holds are not counted: they are free seats waiting for the next sweep.
+          showSeats: {
+            where: { OR: [{ status: "BOOKED" }, { status: "HELD", holdExpiresAt: { gt: new Date() } }] },
+            select: { status: true },
+          },
+        },
         orderBy: { startsAt: "asc" },
         take: 30,
       }),
@@ -75,6 +86,8 @@ export class PrismaAdminQueries implements AdminQueries {
         createdAt: b.createdAt,
         userEmail: b.user.email,
         movieTitle: b.show.movie.title,
+        showStartsAt: b.show.startsAt,
+        timeZone: b.show.hall.cinema.timezone,
         seatLabels: b.tickets.map((t) => t.seatLabel),
         totalAmount: b.totalAmount,
         currency: b.currency,
@@ -85,6 +98,7 @@ export class PrismaAdminQueries implements AdminQueries {
         startsAt: s.startsAt,
         movieTitle: s.movie.title,
         hallName: s.hall.name,
+        timeZone: s.hall.cinema.timezone,
         totalSeats: s._count.showSeats,
         booked: s.showSeats.filter((x) => x.status === "BOOKED").length,
         held: s.showSeats.filter((x) => x.status === "HELD").length,

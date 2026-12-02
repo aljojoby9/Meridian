@@ -6,7 +6,7 @@ export interface UserBookingSummary {
   totalAmount: number;
   currency: string;
   confirmationCode: string;
-  show: { startsAt: Date; movie: { title: string }; hall: { cinema: { name: string } } };
+  show: { id: string; startsAt: Date; movie: { title: string }; hall: { name: string; cinema: { name: string; timezone: string } } };
   tickets: Array<{ seatLabel: string }>;
 }
 
@@ -16,7 +16,7 @@ export interface BookingDetails {
   status: string;
   confirmationCode: string;
   stripeCheckoutSessionId: string | null;
-  show: { startsAt: Date; movie: { title: string }; hall: { name: string; cinema: { name: string } } };
+  show: { id: string; startsAt: Date; movie: { title: string }; hall: { name: string; cinema: { name: string; timezone: string } } };
   tickets: Array<{ id: string; seatLabel: string; qrPayload: string }>;
 }
 

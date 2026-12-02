@@ -18,8 +18,8 @@ function releasedSeat() {
 export class PrismaSeatHoldRepository implements SeatHoldRepository {
   constructor(private readonly db: PrismaClient) {}
 
-  async expireStaleHolds(showId?: string): Promise<void> {
-    await this.db.showSeat.updateMany({
+  async expireStaleHolds(showId?: string): Promise<number> {
+    const { count } = await this.db.showSeat.updateMany({
       where: {
         ...(showId ? { showId } : {}),
         status: ShowSeatStatus.HELD,
@@ -27,6 +27,21 @@ export class PrismaSeatHoldRepository implements SeatHoldRepository {
       },
       data: releasedSeat(),
     });
+    return count;
+  }
+
+  async extendHold({ showId, userId, holdToken, until }: { showId: string; userId: string; holdToken: string; until: Date }): Promise<number> {
+    const { count } = await this.db.showSeat.updateMany({
+      where: {
+        showId,
+        heldByUserId: userId,
+        holdToken,
+        status: ShowSeatStatus.HELD,
+        holdExpiresAt: { gt: new Date(), lt: until },
+      },
+      data: { holdExpiresAt: until, version: { increment: 1 } },
+    });
+    return count;
   }
 
   async claim({ showId, userId, seatIds, holdToken, expiresAt }: SeatClaim): Promise<void> {

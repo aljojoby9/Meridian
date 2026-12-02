@@ -11,7 +11,8 @@ The hall, the seat camera, and the side-by-side VR pair are rendered with Three.
 - Match a seat with Aperture: Closer, Balanced, or Wider, then preview the best open seat.
 - Hold seats for 10 minutes with PostgreSQL row locks so two people cannot book the same seat.
 - Pay with Stripe Checkout. A verified webhook confirms the booking and issues QR tickets.
-- Sign in with demo accounts. Admins can review halls, shows, and bookings.
+- Create an account or sign in with a demo account. Admins can review halls, schedule shows, and see bookings and occupancy.
+- Showtimes are shown in each cinema's own timezone.
 
 ## Stack
 
@@ -138,7 +139,11 @@ Open [http://localhost:3001](http://localhost:3001). A seeded show is at `/shows
 
 If Prisma says it cannot reach the database, confirm Postgres is running and that `DATABASE_URL` matches the user, password, host, port, and database name.
 
-## Demo accounts
+## Accounts
+
+Anyone can create a guest account at `/signup`. Emails are stored in lower case, so sign-in ignores letter case. Sign-up is rate-limited per IP (5 attempts per 10 minutes).
+
+### Demo accounts
 
 These come from `.env.example`. Change them before any shared deployment.
 
@@ -173,7 +178,15 @@ Inside one transaction the hold:
 4. Releases this user’s previous hold on the show.
 5. Marks the seats `HELD` for `SEAT_HOLD_MINUTES` (default 10), stores a `holdToken`, and increments `version`.
 
-One of two concurrent requests for the same seat succeeds. The other receives `409` and can refresh and retry. Leaving the page does not release the hold. `POST /api/shows/:showId/release` does. Expired holds are cleared the next time a hold or seat read runs.
+One of two concurrent requests for the same seat succeeds. The other receives `409` and can refresh and retry. Leaving the page does not release the hold. `POST /api/shows/:showId/release` does. Expired holds are cleared the next time a hold or seat read runs, and by the scheduled sweep below.
+
+When checkout sends the customer to Stripe, the hold is extended to cover the whole payment window: the 31 minutes the Checkout Session stays open plus 5 minutes of grace for the webhook. A slow payer can never pay for seats whose hold already lapsed.
+
+### Scheduled sweep
+
+`GET` or `POST /api/cron/expire-reservations` with `Authorization: Bearer $CRON_SECRET` releases lapsed holds across every show and marks `PENDING_PAYMENT` bookings whose payment window has passed as `EXPIRED`. It answers `503` while `CRON_SECRET` is unset and `401` for a wrong token.
+
+Run it every few minutes from any scheduler, for example a Vercel Cron job, a system cron entry, or `npm run cron:expire` (which reads `CRON_SECRET` and `NEXT_PUBLIC_APP_URL` from `.env`).
 
 ### Checkout and tickets
 
@@ -185,7 +198,9 @@ One of two concurrent requests for the same seat succeeds. The other receives `4
 
 ### Admin
 
-`/admin` is limited to the admin role. It lists halls, creates shows (which generates `ShowSeat` inventory), and shows bookings and occupancy.
+`/admin` is limited to the admin and operator roles. It lists halls, creates shows (which generates `ShowSeat` inventory), and shows bookings and occupancy.
+
+The start time you enter when creating a show is read in the hall's cinema timezone. The form explains what is wrong instead of failing silently. It rejects start times in the past, prices over $1,000 (usually a typo), and halls without bookable seats. It also rejects a show that overlaps another one in the same hall, counting the movie's runtime plus 15 minutes of cleaning.
 
 ## Scripts
 
@@ -200,6 +215,7 @@ One of two concurrent requests for the same seat succeeds. The other receives `4
 | `npm run db:push` | Apply `prisma/schema.prisma` to the database |
 | `npm run db:seed` | Seed the demo cinema, shows, and accounts |
 | `npm run db:studio` | Open Prisma Studio |
+| `npm run cron:expire` | Run the hold and booking expiry sweep once against the running app |
 
 ## Adding your Stripe values
 
@@ -236,7 +252,8 @@ npm test
 - `tests/metrics.test.ts` checks the seat readout math.
 - `tests/aperture.test.ts` checks the matcher.
 - `tests/seat-lock.test.ts` records the row-lock contract. It does not connect to a database.
-- `tests/application/` tests the use cases (holds, checkout, payment confirmation, sign-in, show scheduling) with in-memory fakes, with no database or Stripe.
+- `tests/application/` tests the use cases (holds, checkout, payment confirmation, expiry, sign-in, show scheduling) with in-memory fakes, with no database or Stripe.
+- `tests/time-and-identity.test.ts` checks cinema-timezone formatting and parsing, safe redirects, and sign-up.
 - `tests/architecture.test.ts` enforces the hexagonal layering described in `ARCHITECTURE.md`.
 
 ## Deployment
@@ -245,7 +262,7 @@ npm test
 - Point the Stripe webhook at `https://<domain>/api/webhooks/stripe` for `checkout.session.completed`.
 - Set `AUTH_URL` and `NEXT_PUBLIC_APP_URL` to the public origin, and use a long random `AUTH_SECRET`.
 - Replace the in-memory rate limiter with Redis or Upstash before running more than one instance. Row locks in PostgreSQL stay the source of truth for seat claims.
-- Add a scheduled job to expire stale holds, in addition to the lazy expiry already in the hold path.
+- Set `CRON_SECRET` and schedule `/api/cron/expire-reservations` every few minutes (see [Scheduled sweep](#scheduled-sweep)).
 
 ## Security
 

@@ -7,7 +7,7 @@ export interface ShowListing {
   basePrice: number;
   currency: string;
   movie: { title: string; posterUrl: string | null };
-  hall: { name: string; cinema: { name: string } };
+  hall: { name: string; cinema: { name: string; timezone: string } };
 }
 
 export interface CinemaListing {
@@ -23,6 +23,8 @@ export interface CinemaSchedule {
   name: string;
   city: string;
   address: string | null;
+  /** IANA zone the showtimes are local to. */
+  timezone: string;
   halls: Array<{
     id: string;
     name: string;

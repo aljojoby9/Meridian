@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Button } from "@/shared/ui/button";
 import { formatMoney } from "@/shared/lib/format";
+import { formatShowtime } from "@/shared/lib/time";
 import type { Box } from "@/shared/design/show-visuals";
 
 /** Back link, show title line, and the VR / seat-map buttons. */
@@ -12,6 +13,7 @@ export function ShowTopBar({
   cinemaName,
   movieTitle,
   startsAt,
+  timeZone,
   format,
   hallName,
   basePrice,
@@ -25,6 +27,7 @@ export function ShowTopBar({
   cinemaName: string;
   movieTitle: string;
   startsAt: string;
+  timeZone: string;
   format: string;
   hallName: string;
   basePrice: number;
@@ -48,7 +51,7 @@ export function ShowTopBar({
       <div className="min-w-0 flex-1 truncate text-sm font-semibold text-text">
         {movieTitle}
         <span className="ml-2 font-normal text-muted">
-          {new Date(startsAt).toLocaleString()} · {format} · {hallName} · from {formatMoney(basePrice, currency)}
+          {formatShowtime(startsAt, timeZone)} · {format} · {hallName} · from {formatMoney(basePrice, currency)}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-2">

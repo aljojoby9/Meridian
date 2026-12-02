@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { container } from "@/server/container";
 
 export default async function AdminDashboard() {
@@ -17,8 +18,10 @@ export default async function AdminDashboard() {
           <div className="mt-1 text-2xl font-semibold">{value}</div>
         </div>
       ))}
-      <div className="sm:col-span-2 lg:col-span-5 rounded-2xl border border-border bg-panel p-4 text-sm text-muted">
-        Manage halls, seat geometry, shows, and occupancy from the admin navigation. Production deployments should add audit logging, stronger operator workflows, and GLTF hall model uploads.
+      <div className="flex flex-wrap gap-3 rounded-2xl border border-border bg-panel p-4 text-sm sm:col-span-2 lg:col-span-5">
+        <Link href="/admin/shows" className="rounded-xl bg-gold px-4 py-2 font-medium text-black">Schedule a show</Link>
+        <Link href="/admin/bookings" className="rounded-xl border border-border bg-panel2 px-4 py-2 hover:border-gold/30">Bookings and occupancy</Link>
+        <Link href="/admin/halls" className="rounded-xl border border-border bg-panel2 px-4 py-2 hover:border-gold/30">Hall geometry</Link>
       </div>
     </div>
   );

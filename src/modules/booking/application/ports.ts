@@ -13,6 +13,8 @@ export interface HeldSeat {
 /** Reads the caller's active hold (provided by the seating module). */
 export interface ActiveHoldReader {
   findActiveHold(showId: string, userId: string, holdToken: string): Promise<HeldSeat[]>;
+  /** Keep the hold until at least `until` (never shortens it). */
+  extendHold(showId: string, userId: string, holdToken: string, until: Date): Promise<void>;
 }
 
 /** What checkout needs to know about a show. */
@@ -22,6 +24,8 @@ export interface CheckoutShow {
   movieTitle: string;
   hallName: string;
   cinemaName: string;
+  /** IANA zone of the cinema, for showing the start time. */
+  timeZone: string;
 }
 
 export interface ShowLookup {
@@ -39,6 +43,11 @@ export interface BookingRepository {
     showSeatIds: string[];
   }): Promise<{ id: string }>;
   attachCheckoutSession(bookingId: string, checkoutSessionId: string): Promise<void>;
+  /**
+   * Mark PENDING_PAYMENT bookings whose `expiresAt` is before `now` as EXPIRED
+   * and let go of their unsold seats. Returns how many bookings changed.
+   */
+  expireAbandoned(now: Date): Promise<number>;
 }
 
 /** A booking as the confirmation step sees it. */

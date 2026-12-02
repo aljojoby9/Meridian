@@ -3,6 +3,7 @@ import { ConfirmPaidBooking } from "@/modules/booking/application/confirm-paid-b
 import { StartCheckout } from "@/modules/booking/application/start-checkout";
 import { HandlePaymentEvent } from "@/modules/booking/application/handle-payment-event";
 import { describeCheckoutFailure } from "@/modules/booking/application/checkout-failure";
+import { ExpireAbandonedBookings } from "@/modules/booking/application/expire-abandoned-bookings";
 import type {
   BookingForConfirmation,
   BookingUnitOfWork,
@@ -14,7 +15,7 @@ import type {
   PaymentGateway,
 } from "@/modules/booking/application/ports";
 import { GetPaymentStatus, ReconcilePaidCheckout } from "@/modules/booking/application/reconcile-paid-checkout";
-import { canConfirmSeats, earliestHoldExpiry, totalPrice } from "@/modules/booking/domain/booking";
+import { canConfirmSeats, earliestHoldExpiry, isAbandoned, paymentWindowEnd, totalPrice } from "@/modules/booking/domain/booking";
 import { NoActiveHoldError, PaymentsNotConfiguredError, SeatsNoLongerHeldError, ShowNotFoundError } from "@/modules/booking/domain/errors";
 
 const NOW = new Date("2026-01-01T20:00:00.000Z");
@@ -161,39 +162,89 @@ function setupCheckout(
   const created: unknown[] = [];
   const attached: string[] = [];
   const confirmed: unknown[] = [];
+  const extended: string[] = [];
   const { gateway, sessions } = fakeGateway(opts);
   const confirm = { execute: async (input: unknown) => void confirmed.push(input) } as unknown as ConfirmPaidBooking;
   const useCase = new StartCheckout(
-    { findActiveHold: async () => opts.held ?? held },
+    {
+      findActiveHold: async () => opts.held ?? held,
+      extendHold: async (showId, userId, holdToken, until) => void extended.push(`${showId}:${userId}:${holdToken}:${until.toISOString()}`),
+    },
     {
       findForCheckout: async () =>
         opts.show === false
           ? null
-          : { currency: "usd", startsAt: new Date("2026-01-02T19:30:00Z"), movieTitle: "Film", hallName: "Hall 1", cinemaName: "Meridian" },
+          : {
+              currency: "usd",
+              startsAt: new Date("2026-01-02T19:30:00Z"),
+              movieTitle: "Film",
+              hallName: "Hall 1",
+              cinemaName: "Meridian",
+              timeZone: "America/Los_Angeles",
+            },
     },
     {
       createPending: async (input) => (created.push(input), { id: "b1" }),
       attachCheckoutSession: async (id, sessionId) => void attached.push(`${id}:${sessionId}`),
+      expireAbandoned: async () => 0,
     },
     gateway,
     confirm,
     { appOrigin: () => "https://app.test", isProduction: () => opts.production ?? false, allowDemoCheckout: () => opts.allowDemo ?? false },
     clock,
   );
-  return { useCase, created, attached, sessions, confirmed };
+  return { useCase, created, attached, sessions, confirmed, extended };
 }
 
 const input = { showId: "show-1", holdToken: "hold_tok", userId: "u1", email: "guest@example.test" };
 
+describe("abandoned bookings", () => {
+  it("ends the payment window 36 minutes after checkout starts", () => {
+    expect(paymentWindowEnd(NOW)).toEqual(new Date("2026-01-01T20:36:00Z"));
+  });
+
+  it("treats only lapsed PENDING_PAYMENT bookings as abandoned", () => {
+    const past = new Date("2026-01-01T19:59:00Z");
+    const future = new Date("2026-01-01T20:01:00Z");
+    expect(isAbandoned({ status: "PENDING_PAYMENT", expiresAt: past }, NOW)).toBe(true);
+    expect(isAbandoned({ status: "PENDING_PAYMENT", expiresAt: future }, NOW)).toBe(false);
+    expect(isAbandoned({ status: "PENDING_PAYMENT", expiresAt: null }, NOW)).toBe(false);
+    expect(isAbandoned({ status: "CONFIRMED", expiresAt: past }, NOW)).toBe(false);
+  });
+
+  it("expires them as of the clock's time", async () => {
+    const seen: Date[] = [];
+    const count = await new ExpireAbandonedBookings({ expireAbandoned: async (now) => (seen.push(now), 3) }, clock).execute();
+    expect(count).toBe(3);
+    expect(seen).toEqual([NOW]);
+  });
+});
+
 describe("StartCheckout", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("creates a pending booking from the active hold", async () => {
-    const { useCase, created } = setupCheckout();
+  it("creates a pending booking from the active hold, held for the whole payment window", async () => {
+    const { useCase, created, extended } = setupCheckout();
     await useCase.execute(input);
+    // 31 minutes of payment page + 5 minutes of grace for the webhook.
+    const windowEnd = new Date("2026-01-01T20:36:00Z");
+    expect(extended).toEqual([`show-1:u1:hold_tok:${windowEnd.toISOString()}`]);
     expect(created).toEqual([
-      { userId: "u1", showId: "show-1", totalAmount: 2700, currency: "usd", expiresAt: new Date("2026-01-01T20:08:00Z"), showSeatIds: ["ss1", "ss2"] },
+      { userId: "u1", showId: "show-1", totalAmount: 2700, currency: "usd", expiresAt: windowEnd, showSeatIds: ["ss1", "ss2"] },
     ]);
+  });
+
+  it("keeps the original hold expiry in demo mode, which confirms at once", async () => {
+    const { useCase, created, extended } = setupCheckout({ configured: false });
+    await useCase.execute(input);
+    expect(extended).toEqual([]);
+    expect(created).toMatchObject([{ expiresAt: new Date("2026-01-01T20:08:00Z") }]);
+  });
+
+  it("shows the start time in the cinema's timezone on the payment page", async () => {
+    const { useCase, sessions } = setupCheckout();
+    await useCase.execute(input);
+    expect(sessions[0]!.lineItems[0]!.description).toBe("Meridian, Hall 1, Fri, Jan 2, 11:30 AM PST");
   });
 
   it("opens a payment session with one line item per seat and the hold in metadata", async () => {

@@ -36,6 +36,27 @@ export class PrismaBookingRepository implements BookingRepository {
   async attachCheckoutSession(bookingId: string, checkoutSessionId: string): Promise<void> {
     await this.db.booking.update({ where: { id: bookingId }, data: { stripeCheckoutSessionId: checkoutSessionId } });
   }
+
+  async expireAbandoned(now: Date): Promise<number> {
+    return this.db.$transaction(async (tx) => {
+      const stale = await tx.booking.findMany({
+        where: { status: BookingStatus.PENDING_PAYMENT, expiresAt: { lt: now } },
+        select: { id: true },
+      });
+      if (!stale.length) return 0;
+      const ids = stale.map((b) => b.id);
+      // Seats never sold under these bookings stop pointing at them.
+      await tx.showSeat.updateMany({
+        where: { bookingId: { in: ids }, status: { not: ShowSeatStatus.BOOKED } },
+        data: { bookingId: null },
+      });
+      const expired = await tx.booking.updateMany({
+        where: { id: { in: ids }, status: BookingStatus.PENDING_PAYMENT },
+        data: { status: BookingStatus.EXPIRED },
+      });
+      return expired.count;
+    });
+  }
 }
 
 export class PrismaShowLookup implements ShowLookup {
@@ -53,6 +74,7 @@ export class PrismaShowLookup implements ShowLookup {
       movieTitle: show.movie.title,
       hallName: show.hall.name,
       cinemaName: show.hall.cinema.name,
+      timeZone: show.hall.cinema.timezone,
     };
   }
 }

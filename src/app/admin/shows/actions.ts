@@ -1,21 +1,32 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { ShowFormat } from "@/modules/catalog/domain/show-format";
+import { SHOW_FORMATS, type ShowFormat } from "@/modules/catalog/domain/show-format";
 import { container } from "@/server/container";
 import { requireAdmin } from "@/server/guards";
 
-/** Server action behind the admin "Create show" form. Invalid input is ignored. */
-export async function createShow(formData: FormData) {
+export interface CreateShowState {
+  error?: string;
+  /** Set after a show was created, so the form can confirm and reset. */
+  createdShowId?: string;
+}
+
+/** Server action behind the admin "Create show" form. */
+export async function createShow(_prev: CreateShowState, formData: FormData): Promise<CreateShowState> {
   await requireAdmin();
-  const created = await container().admin.createShow.execute({
+  const format = String(formData.get("format") || "TWO_D");
+  if (!SHOW_FORMATS.includes(format as ShowFormat)) return { error: "Choose a format." };
+
+  const result = await container().admin.createShow.execute({
     movieId: String(formData.get("movieId") || ""),
     hallId: String(formData.get("hallId") || ""),
-    startsAt: new Date(String(formData.get("startsAt") || "")),
-    format: String(formData.get("format") || "TWO_D") as ShowFormat,
+    startsAtLocal: String(formData.get("startsAt") || ""),
+    format: format as ShowFormat,
     basePrice: Math.round(Number(formData.get("basePrice") || 0) * 100),
   });
-  if (!created) return;
+  if (!result.ok) return { error: result.error };
+
   revalidatePath("/admin/shows");
   revalidatePath("/");
+  return { createdShowId: result.showId };
 }

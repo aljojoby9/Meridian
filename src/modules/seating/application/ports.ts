@@ -19,8 +19,8 @@ export interface HeldSeat {
 
 /** Seat inventory writes. Implementations must make `claim` atomic. */
 export interface SeatHoldRepository {
-  /** Return every expired hold to the open pool, optionally for one show only. */
-  expireStaleHolds(showId?: string): Promise<void>;
+  /** Return every expired hold to the open pool, optionally for one show only. Returns how many seats were released. */
+  expireStaleHolds(showId?: string): Promise<number>;
   /**
    * Claim the seats in one transaction: lock the rows, expire stale holds on
    * them, reject seats this user cannot claim (`SeatHoldError`), release the
@@ -29,6 +29,8 @@ export interface SeatHoldRepository {
   claim(claim: SeatClaim): Promise<void>;
   /** Release this user's held seats on a show, narrowed by token and/or seat ids. */
   release(params: { showId: string; userId: string; holdToken?: string; seatIds?: string[] }): Promise<void>;
+  /** Push the expiry of this user's live hold out to `until`, never shortening it. Returns seats changed. */
+  extendHold(params: { showId: string; userId: string; holdToken: string; until: Date }): Promise<number>;
   /** Seats still held by this user under this token. */
   findActiveHold(showId: string, userId: string, holdToken: string): Promise<HeldSeat[]>;
 }
@@ -53,7 +55,7 @@ export interface InventoryShow {
     screenHeightM: number;
     hallDepthM: number;
     hallWidthM: number;
-    cinema: { id: string; name: string; city: string; slug: string };
+    cinema: { id: string; name: string; city: string; slug: string; timezone: string };
   };
 }
 

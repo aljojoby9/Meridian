@@ -1,14 +1,20 @@
 import type { ShowFormat } from "@/modules/catalog/domain/show-format";
+import type { ScheduledShow } from "../domain/scheduling";
 
-/** Writes for show scheduling. */
+/** Reads and writes for show scheduling. */
 export interface ShowScheduler {
+  /** The hall's name and its cinema's IANA timezone, or `null`. */
+  findHall(hallId: string): Promise<{ name: string; timeZone: string } | null>;
+  findMovie(movieId: string): Promise<{ durationMin: number } | null>;
+  /** The hall's shows starting between `from` and `to`, with their runtimes. */
+  showsInHall(hallId: string, from: Date, to: Date): Promise<ScheduledShow[]>;
   /** The hall's seats that can be sold. */
   activeSeats(hallId: string): Promise<Array<{ id: string; priceModifier: number }>>;
   /** Create the show and its AVAILABLE seat inventory in one transaction. */
   createShow(
     show: { movieId: string; hallId: string; startsAt: Date; format: ShowFormat; basePrice: number },
     inventory: Array<{ seatId: string; price: number }>,
-  ): Promise<void>;
+  ): Promise<{ id: string }>;
 }
 
 export interface DashboardStats {
@@ -35,14 +41,14 @@ export interface HallOverview {
 }
 
 export interface AdminShowsData {
-  shows: Array<{ id: string; startsAt: Date; format: string; basePrice: number; movieTitle: string; cinemaName: string; hallName: string; bookingCount: number }>;
+  shows: Array<{ id: string; startsAt: Date; format: string; basePrice: number; currency: string; movieTitle: string; cinemaName: string; hallName: string; timeZone: string; bookingCount: number }>;
   movies: Array<{ id: string; title: string }>;
-  halls: Array<{ id: string; name: string; cinemaName: string }>;
+  halls: Array<{ id: string; name: string; cinemaName: string; timeZone: string }>;
 }
 
 export interface BookingsAndOccupancy {
-  bookings: Array<{ id: string; createdAt: Date; userEmail: string; movieTitle: string; seatLabels: string[]; totalAmount: number; currency: string; status: string }>;
-  occupancy: Array<{ id: string; startsAt: Date; movieTitle: string; hallName: string; totalSeats: number; booked: number; held: number }>;
+  bookings: Array<{ id: string; createdAt: Date; userEmail: string; movieTitle: string; showStartsAt: Date; timeZone: string; seatLabels: string[]; totalAmount: number; currency: string; status: string }>;
+  occupancy: Array<{ id: string; startsAt: Date; movieTitle: string; hallName: string; timeZone: string; totalSeats: number; booked: number; held: number }>;
 }
 
 /** Read models for the operator console. */

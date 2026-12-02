@@ -1,6 +1,8 @@
 import { occupancyPercent } from "@/modules/admin/domain/scheduling";
 import { container } from "@/server/container";
 import { formatMoney } from "@/shared/lib/format";
+import { formatShowtime } from "@/shared/lib/time";
+import { bookingStatusLabel } from "@/modules/booking/domain/booking";
 
 export default async function AdminBookingsPage() {
   const { bookings, occupancy } = await container().admin.queries.bookingsAndOccupancy();
@@ -17,7 +19,7 @@ export default async function AdminBookingsPage() {
                 const pct = occupancyPercent(s.booked, s.totalSeats);
                 return (
                   <tr key={s.id} className="border-t border-border bg-[#0b0e14]">
-                    <td className="px-4 py-3">{new Date(s.startsAt).toLocaleString()} · {s.movieTitle} ({s.hallName})</td>
+                    <td className="px-4 py-3">{formatShowtime(s.startsAt, s.timeZone)} · {s.movieTitle} ({s.hallName})</td>
                     <td className="px-4 py-3">{s.totalSeats}</td>
                     <td className="px-4 py-3">{s.booked}</td>
                     <td className="px-4 py-3">{s.held}</td>
@@ -37,12 +39,12 @@ export default async function AdminBookingsPage() {
             <tbody>
               {bookings.map((b) => (
                 <tr key={b.id} className="border-t border-border bg-[#0b0e14]">
-                  <td className="px-4 py-3">{new Date(b.createdAt).toLocaleString()}</td>
+                  <td className="px-4 py-3">{formatShowtime(b.createdAt, b.timeZone)}</td>
                   <td className="px-4 py-3 text-muted">{b.userEmail}</td>
-                  <td className="px-4 py-3">{b.movieTitle}</td>
+                  <td className="px-4 py-3">{b.movieTitle}<div className="text-xs text-muted">{formatShowtime(b.showStartsAt, b.timeZone)}</div></td>
                   <td className="px-4 py-3">{b.seatLabels.join(", ") || "—"}</td>
                   <td className="px-4 py-3">{formatMoney(b.totalAmount, b.currency)}</td>
-                  <td className="px-4 py-3">{b.status}</td>
+                  <td className="px-4 py-3">{bookingStatusLabel(b.status)}</td>
                 </tr>
               ))}
             </tbody>

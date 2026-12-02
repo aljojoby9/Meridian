@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeEmail } from "../domain/email";
 
 export interface UserCredentialsRecord {
   id: string;
@@ -38,7 +39,7 @@ export class AuthenticateUser {
   async execute(credentials: unknown): Promise<AuthenticatedUser | null> {
     const parsed = credentialsSchema.safeParse(credentials);
     if (!parsed.success) return null;
-    const user = await this.users.findByEmail(parsed.data.email);
+    const user = await this.users.findByEmail(normalizeEmail(parsed.data.email));
     if (!user?.passwordHash) return null;
     const ok = await this.passwords.verify(parsed.data.password, user.passwordHash);
     if (!ok) return null;

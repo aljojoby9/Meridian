@@ -1,38 +1,16 @@
 import Link from "next/link";
 import { container } from "@/server/container";
 import { formatMoney } from "@/shared/lib/format";
-import { Button } from "@/shared/ui/button";
-import { auth } from "@/server/auth";
-import { isStaffRole } from "@/modules/identity/domain/roles";
+import { formatShowtime } from "@/shared/lib/time";
+import { SiteHeader } from "@/app/_components/SiteHeader";
 
 export default async function HomePage() {
-  const [shows, session] = await Promise.all([
-    container().catalog.queries.listUpcomingShows(),
-    auth(),
-  ]);
+  const shows = await container().catalog.queries.listUpcomingShows();
 
   return (
-    <main>
-      <header className="border-b border-border bg-black/20">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-gold shadow-[0_0_18px_rgba(214,178,94,0.6)]" />
-            <span className="text-lg font-semibold tracking-wide">Meridian</span>
-          </Link>
-          <nav className="flex items-center gap-3 text-sm">
-            <Link href="/cinemas" className="text-muted hover:text-text">Cinemas</Link>
-            {session?.user ? <Link href="/bookings" className="text-muted hover:text-text">My bookings</Link> : null}
-            {isStaffRole(session?.user?.role) ? (
-              <Link href="/admin" className="text-muted hover:text-text">Admin</Link>
-            ) : null}
-            {session?.user ? (
-              <span className="rounded-full border border-border px-3 py-1 text-muted">{session.user.email}</span>
-            ) : (
-              <Button asChild size="sm"><Link href="/signin">Sign in</Link></Button>
-            )}
-          </nav>
-        </div>
-      </header>
+    <>
+      <SiteHeader />
+      <main>
       <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
         <div className="mb-8 max-w-2xl">
           <p className="text-[11px] uppercase tracking-[0.25em] text-gold">Seat View Booking</p>
@@ -52,7 +30,7 @@ export default async function HomePage() {
                   <span className="rounded-full border border-border bg-panel2 px-2 py-0.5 text-[11px] text-muted">{show.format}</span>
                 </div>
                 <div className="mt-3 flex items-center justify-between text-sm">
-                  <span className="text-muted">{new Date(show.startsAt).toLocaleString()}</span>
+                  <span className="text-muted">{formatShowtime(show.startsAt, show.hall.cinema.timezone)}</span>
                   <span className="font-medium text-gold">from {formatMoney(show.basePrice, show.currency)}</span>
                 </div>
               </div>
@@ -63,6 +41,7 @@ export default async function HomePage() {
           )}
         </div>
       </section>
-    </main>
+      </main>
+    </>
   );
 }

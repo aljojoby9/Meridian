@@ -48,6 +48,24 @@ export class GetShowInventory {
   }
 }
 
+/** Keep a user's live hold until at least `until`, for example while they are on the payment page. */
+export class ExtendHold {
+  constructor(private readonly holds: SeatHoldRepository) {}
+
+  async execute(input: { showId: string; userId: string; holdToken: string; until: Date }): Promise<void> {
+    await this.holds.extendHold(input);
+  }
+}
+
+/** Release every lapsed hold across all shows (the scheduled sweep). Returns seats released. */
+export class ExpireStaleHolds {
+  constructor(private readonly holds: SeatHoldRepository) {}
+
+  execute(): Promise<number> {
+    return this.holds.expireStaleHolds();
+  }
+}
+
 /** The seats a user still holds under a token, after releasing expired holds. */
 export class GetActiveHold {
   constructor(private readonly holds: SeatHoldRepository) {}

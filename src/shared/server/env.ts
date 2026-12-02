@@ -30,6 +30,14 @@ export const serverEnv = {
     return process.env.NODE_ENV === "production";
   },
 
+  /**
+   * Bearer token for the scheduled sweep (`/api/cron/expire-reservations`).
+   * Unset disables the endpoint.
+   */
+  cronSecret(): string | undefined {
+    return process.env.CRON_SECRET || undefined;
+  },
+
   /** Production demos only: allow local demo confirmation without real Stripe keys. */
   allowDemoCheckout(): boolean {
     return process.env.ALLOW_DEMO_CHECKOUT === "true";
