@@ -46,6 +46,7 @@ Open [http://localhost:3001](http://localhost:3001). On start the app container 
 - Stop: `docker compose down`. Add `-v` to also delete the database volume.
 - Compose sets `DATABASE_URL` to the `postgres` service for you; the value in `.env` is only used when you run the app outside Docker.
 - The container runs the dev server and has no source bind mount, so rebuild after code changes: `docker compose up -d --build`.
+- A `sweeper` container runs the [expiry sweep](#scheduled-sweep) every 2 minutes. Follow it with `docker compose logs -f sweeper`. Change the interval with `SWEEP_INTERVAL_SECONDS`. Compose gives the app and the sweeper a shared local secret unless you set `CRON_SECRET` in `.env`.
 
 To run only the database in Docker and the app on your machine, follow the steps below.
 
@@ -66,10 +67,10 @@ npm install
 From the project folder:
 
 ```bash
-docker compose up -d
+docker compose up -d postgres
 ```
 
-That starts Postgres 16 and creates:
+That starts only Postgres 16 (plain `docker compose up -d` would also start the app and the sweeper in containers) and creates:
 
 | | |
 | --- | --- |
@@ -186,7 +187,16 @@ When checkout sends the customer to Stripe, the hold is extended to cover the wh
 
 `GET` or `POST /api/cron/expire-reservations` with `Authorization: Bearer $CRON_SECRET` releases lapsed holds across every show and marks `PENDING_PAYMENT` bookings whose payment window has passed as `EXPIRED`. It answers `503` while `CRON_SECRET` is unset and `401` for a wrong token.
 
-Run it every few minutes from any scheduler, for example a Vercel Cron job, a system cron entry, or `npm run cron:expire` (which reads `CRON_SECRET` and `NEXT_PUBLIC_APP_URL` from `.env`).
+How it gets scheduled:
+
+| Where the app runs | What calls the sweep |
+| --- | --- |
+| Docker Compose | The `sweeper` service, every `SWEEP_INTERVAL_SECONDS` (default 120). Nothing to set up. |
+| `npm run dev` on your machine | Add `CRON_SECRET` to `.env`, restart the dev server, then keep `npm run cron:expire -- --every 120` running in a second terminal. |
+| A server with cron | `*/2 * * * * curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<domain>/api/cron/expire-reservations` |
+| A host with scheduled jobs | Point its scheduler at the same URL with the same header, every few minutes. |
+
+`npm run cron:expire` without `--every` runs one sweep and exits non-zero on failure, so it also works as a scheduled command.
 
 ### Checkout and tickets
 

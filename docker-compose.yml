@@ -29,8 +29,32 @@ services:
       AUTH_TRUST_HOST: "true"
       AUTH_URL: http://localhost:${APP_PORT:-3001}
       NEXT_PUBLIC_APP_URL: http://localhost:${APP_PORT:-3001}
+      # Shared with the sweeper below. Set CRON_SECRET in .env to use your own value.
+      CRON_SECRET: ${CRON_SECRET:-meridian-local-sweep}
     ports:
       - "${APP_PORT:-3001}:3001"
+
+  # Expiry sweep: every SWEEP_INTERVAL_SECONDS (default 120) it calls
+  # /api/cron/expire-reservations, which releases lapsed seat holds and
+  # expires abandoned bookings. Logs: docker compose logs -f sweeper
+  sweeper:
+    image: curlimages/curl:8.11.1
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      CRON_SECRET: ${CRON_SECRET:-meridian-local-sweep}
+      SWEEP_INTERVAL_SECONDS: ${SWEEP_INTERVAL_SECONDS:-120}
+      SWEEP_URL: http://app:3001/api/cron/expire-reservations
+    entrypoint: ["/bin/sh", "-c"]
+    # $$ keeps the variable for the container's shell instead of Compose.
+    command:
+      - |
+        echo "sweeper: POST $$SWEEP_URL every $$SWEEP_INTERVAL_SECONDS s"
+        while true; do
+          sleep "$$SWEEP_INTERVAL_SECONDS"
+          echo "[$$(date -u +%FT%TZ)] $$(curl -sS --max-time 30 -w ' (HTTP %{http_code})' -X POST -H "Authorization: Bearer $$CRON_SECRET" "$$SWEEP_URL" 2>&1 || echo 'sweep failed; the app may still be starting')"
+        done
 
   # Optional: enable Redis for distributed rate limiting / faster hold coordination.
   # redis:
